@@ -397,8 +397,8 @@ Sequenced: each sub-step depends on the previous one.
 If any sub-step fails, **stop**; do not silently retry it.
 **In bulk mode**, read the one-tracker-at-a-time loop and what to surface on a failure in [`bulk.md`](bulk.md#step-6--bulk-apply) before applying.
 
-Sub-steps 6a (rollup entry) through 6g (cleanup), with their commands: [`apply.md`](apply.md); `<sm> apply-plan` (`{tracker, number, scratch, workspace, …}`) prints them in order for one tracker.
-It writes the 6a rollup body and the 6b closing comment to `workspace`, the policy's absolute vetted-ops workspace: `rollup-append` and `issue-comment` refuse a body file outside it.
+Sub-steps 6a (rollup entry) through 6g (cleanup), with their commands: [`apply.md`](apply.md); `<sm> apply-plan` prints them in order for one tracker.
+Pass it the policy's absolute vetted-ops `workspace`: the 6a and 6b body files are written there, and the vetted writes refuse a body file outside it.
 
 ---
 
