@@ -197,9 +197,9 @@ Before running its default behaviour, this skill consults
 `security-issue-invalidate.md` in the personal layer
 (`.apache-magpie-local/` when the project adopted Magpie, falling back to the main checkout's in a linked worktree,
 or `<git-common-dir>/apache-magpie/` when Magpie is only installed; applied first, wins on conflict) and
-[`.apache-magpie-overrides/security-issue-invalidate.md`](../../../../docs/setup/agentic-overrides.md) (committed, project-wide)
+[`.apache-magpie-overrides/security-issue-invalidate.md`](https://magpie.apache.org/docs/setup/agentic-overrides/) (committed, project-wide)
 in the adopter repo, if present, and applies any agent-readable overrides it finds.
-See [`docs/setup/agentic-overrides.md`](../../../../docs/setup/agentic-overrides.md) for the contract.
+See [Agentic overrides](https://magpie.apache.org/docs/setup/agentic-overrides/) for the contract.
 
 **Hard rule**: agents NEVER modify the snapshot under `<adopter-repo>/.apache-magpie/`.
 Local modifications go in the override file; framework changes go via PR to `apache/magpie`.
@@ -397,7 +397,7 @@ Sequenced: each sub-step depends on the previous one.
 If any sub-step fails, **stop**; do not silently retry it.
 **In bulk mode**, read the one-tracker-at-a-time loop and what to surface on a failure in [`bulk.md`](bulk.md#step-6--bulk-apply) before applying.
 
-Sub-steps 6a (rollup entry) through 6g (cleanup), with their commands: [`apply.md`](apply.md); `<sm> apply-plan` prints them in order for one tracker.
+Sub-steps 6a (rollup entry) through 6g (cleanup), with their commands: [`apply.md`](apply.md); `<sm> apply-plan` (`{tracker, number, scratch, workspace, …}`) prints them in order for one tracker.
 
 ---
 

@@ -56,6 +56,7 @@ The package itself is stdlib-only.
 - **CLIs:** the `gh` CLI on `PATH`, authenticated for the repositories the policy names.
 HTTP operations do not use `gh` or `curl`; they use the `urllib.request` standard library module.
 With a non-GitHub security tracker (`[tracker] platform`), tracker operations run `uv` and that backend's CLI instead of `gh` — see [Tracker backends](#tracker-backends).
+The public `discussions-*` reads run `uv` and the [Discussions adapter](../mail-archive-github-discussions/README.md#sandboxed-reads) shipped beside this dispatcher.
 - **Credentials:** whatever `gh` already uses (`~/.config/gh/`).
 This tool reads no credential of its own and stores none.
 - **Network:** `github.com` / `api.github.com` for `gh` operations.
@@ -275,7 +276,10 @@ board_status_field_id = "PVTSSF_…"    # its Status field id
                            "issue-close", "milestone-close",
                            # Step 1b: upstream PRs that mention the tracker, and the
                            # fixing PR's state and milestone.
-                           "repo-pr-search", "pr-view"]
+                           "repo-pr-search", "pr-view",
+                           # The release-plan store: the plan's release manager and
+                           # cut date, and the tracker added to it (a confirmed write).
+                           "release-plan-get", "release-plan-put"]
 "security-cve-allocate" = ["issue-view", "issue-add-label", "comment-update",
                            "collaborators", "issue-edit-body", "issue-edit-title",
                            "rollup-append", "rollup-amend-latest", "rollup-fold",
@@ -519,6 +523,14 @@ board_status_field_id = "PVTSSF_…"    # its Status field id
 "issue-stale-sweep"     = ["repo-issue-list", "repo-issue-view", "repo-issue-comment",
                            "repo-issue-close", "repo-issue-reopen"]
 "issue-backlog-stats"   = ["repo-issue-list"]
+# Public Discussions archive reads.
+"mail-archive" = [
+    "discussions-search-thread-url",
+    "discussions-fetch-thread",
+    "discussions-list-recent-threads",
+    "discussions-resolve-advisory-announcement-url",
+    "discussions-publication-signal-url",
+]
 "license-compliance-audit" = ["repo-view", "repo-tree", "repo-file"]
 "flaky-test-triage"     = ["run-list", "run-view", "pr-view"]
 "release-verify-rc"     = ["release-list", "release-view", "tags", "repo-file"]
@@ -907,8 +919,10 @@ overrides. Three operations run it instead, outside the sandbox through
   its `cveMetadata.cveId` is the target id (the client posts to `--cve-id`
   whatever the document says), and refuses a top-level `go` key, which Vulnogram
   reads as a request envelope rather than record content.
-- Publishing (`vulnogram-api-record-publish`) has no operation. It is the
-  release manager's terminal step and stays a hand-run command. For the same
+- Publishing (`vulnogram-api-record-publish`) has no operation. The move to
+  `PUBLIC` is the CVE tool administrators' (it is the `cve.org` submission),
+  and the client refuses it unless `cve.org` already has the record, so it
+  stays a hand-run catch-up command. For the same
   reason `cve-record-update` always passes `--no-promote-to-public`: a push
   that would move `CNA_private.state` to `PUBLIC` from any other state
   (including a first push) is refused, while re-pushing a record that is
@@ -1771,6 +1785,9 @@ Keep the dispatcher outside writable roots and verify authentication through a p
 The [Codex adapter](https://github.com/apache/magpie/blob/main/docs/adapters/harnesses/codex.md#vetted-operations) specifies install, verification, and remaining differences from Claude’s tamper protection.
 
 ## Tests
+
+The `discussions-*` tests check policy-bound channels, caller grants, argument rejection, the installed tool path, child environment and successful-only `--save` behavior.
+The adapter's own tests cover public visibility, contract results and complete nested pagination.
 
 ```bash
 uv run --project . python -m pytest
