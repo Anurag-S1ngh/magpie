@@ -250,7 +250,10 @@ def plan(data: Mapping[str, Any]) -> dict[str, Any]:
             "command": f"{VETTED} rollup-amend-latest {number} {action} {w(rollup_file)}",
             "when": "6a ran with the `<pending>` draft id",
         },
-        {"step": "6g", "command": f"delete {scratch}/invalidate-{number}-* and {workspace}/invalidate-{number}-*"},
+        {
+            "step": "6g",
+            "command": f"delete {scratch}/invalidate-{number}-* and {workspace}/invalidate-{number}-*",
+        },
     ]
     skipped: list[dict[str, str]] = []
     if result == reasons.FIX:

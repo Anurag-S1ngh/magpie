@@ -306,6 +306,7 @@ def test_apply_plan_runs_each_write_through_the_dispatcher_that_accepts_it(capsy
             "tracker": TRACKER,
             "number": 7,
             "scratch": "/s",
+            "workspace": "/w",
             "labels": FULL,
             "scope_labels": SCOPES,
             "project_number": 2,

@@ -118,4 +118,4 @@ It keeps the entry's date and author, and refuses if someone else's entry has la
 
 ### 6g — Cleanup
 
-Delete `<scratch>/invalidate-<N>-*.md` and `<workspace>/invalidate-<N>-rollup.md`.
+Delete `<scratch>/invalidate-<N>-*.md` and `<workspace>/invalidate-<N>-*.md`.
