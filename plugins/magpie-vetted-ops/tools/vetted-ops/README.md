@@ -26,6 +26,7 @@
     - [The pr-management-stats reads](#the-pr-management-stats-reads)
   - [Tracker procedures: rollup and body-field writes](#tracker-procedures-rollup-and-body-field-writes)
   - [Report pages on the tracker's wiki](#report-pages-on-the-trackers-wiki)
+  - [Release-plan pages on the tracker's wiki](#release-plan-pages-on-the-trackers-wiki)
   - [Batches of private-tracker writes](#batches-of-private-tracker-writes)
   - [Tracker backends](#tracker-backends)
   - [Git operations the sandbox blocks](#git-operations-the-sandbox-blocks)
@@ -55,6 +56,7 @@ The package itself is stdlib-only.
 - **CLIs:** the `gh` CLI on `PATH`, authenticated for the repositories the policy names.
 HTTP operations do not use `gh` or `curl`; they use the `urllib.request` standard library module.
 With a non-GitHub security tracker (`[tracker] platform`), tracker operations run `uv` and that backend's CLI instead of `gh` — see [Tracker backends](#tracker-backends).
+The public `discussions-*` reads run `uv` and the [Discussions adapter](../mail-archive-github-discussions/README.md#sandboxed-reads) shipped beside this dispatcher.
 - **Credentials:** whatever `gh` already uses (`~/.config/gh/`).
 This tool reads no credential of its own and stores none.
 - **Network:** `github.com` / `api.github.com` for `gh` operations.
@@ -163,7 +165,7 @@ scripts over one catalogue:
 | Entry point | Can write? | Intended permission |
 |---|---|---|
 | `vetted-op-read` | never — refused before policy is consulted | `allow` |
-| `vetted-op-tracker` | only the [tracker procedures](#tracker-procedures-rollup-and-body-field-writes), `tracker-publish` and [`wiki-page-put`](#report-pages-on-the-trackers-wiki) — everything else refused before policy is consulted | `ask`, and excluded from the sandbox |
+| `vetted-op-tracker` | only the [tracker procedures](#tracker-procedures-rollup-and-body-field-writes), `tracker-publish`, [`wiki-page-put`](#report-pages-on-the-trackers-wiki) and [`release-plan-put`](#release-plan-pages-on-the-trackers-wiki) — everything else refused before policy is consulted | `ask`, and excluded from the sandbox |
 | `vetted-op-git` | only the [git operations](#git-operations-the-sandbox-blocks), plus `git-pr-create` (the one `gh` call there) | `ask`, and excluded from the sandbox |
 | `vetted-op` | yes, subject to policy | `ask` (or unlisted) |
 
@@ -192,6 +194,9 @@ advisory rather than enforced.
 
 **This is not a substitute for the sandbox.** It reduces prompt volume at Layer 3.
 Layers 0–2 are unchanged and still carry the load.
+
+**The uv cache is still a shared boundary.** The parent `uv run`/`uvx` and the tools it starts reuse `~/.cache/uv`, which the sandbox can write.
+[A protected uv cache for vetted operations](https://github.com/apache/magpie/blob/main/docs/designs/2026-12-08-vetted-ops-uv-cache.md) proposes closing that.
 
 ## Configuration
 
@@ -271,7 +276,10 @@ board_status_field_id = "PVTSSF_…"    # its Status field id
                            "issue-close", "milestone-close",
                            # Step 1b: upstream PRs that mention the tracker, and the
                            # fixing PR's state and milestone.
-                           "repo-pr-search", "pr-view"]
+                           "repo-pr-search", "pr-view",
+                           # The release-plan store: the plan's release manager and
+                           # cut date, and the tracker added to it (a confirmed write).
+                           "release-plan-get", "release-plan-put"]
 "security-cve-allocate" = ["issue-view", "issue-add-label", "comment-update",
                            "collaborators", "issue-edit-body", "issue-edit-title",
                            "rollup-append", "rollup-amend-latest", "rollup-fold",
@@ -515,6 +523,14 @@ board_status_field_id = "PVTSSF_…"    # its Status field id
 "issue-stale-sweep"     = ["repo-issue-list", "repo-issue-view", "repo-issue-comment",
                            "repo-issue-close", "repo-issue-reopen"]
 "issue-backlog-stats"   = ["repo-issue-list"]
+# Public Discussions archive reads.
+"mail-archive" = [
+    "discussions-search-thread-url",
+    "discussions-fetch-thread",
+    "discussions-list-recent-threads",
+    "discussions-resolve-advisory-announcement-url",
+    "discussions-publication-signal-url",
+]
 "license-compliance-audit" = ["repo-view", "repo-tree", "repo-file"]
 "flaky-test-triage"     = ["run-list", "run-view", "pr-view"]
 "release-verify-rc"     = ["release-list", "release-view", "tags", "repo-file"]
@@ -903,8 +919,10 @@ overrides. Three operations run it instead, outside the sandbox through
   its `cveMetadata.cveId` is the target id (the client posts to `--cve-id`
   whatever the document says), and refuses a top-level `go` key, which Vulnogram
   reads as a request envelope rather than record content.
-- Publishing (`vulnogram-api-record-publish`) has no operation. It is the
-  release manager's terminal step and stays a hand-run command. For the same
+- Publishing (`vulnogram-api-record-publish`) has no operation. The move to
+  `PUBLIC` is the CVE tool administrators' (it is the `cve.org` submission),
+  and the client refuses it unless `cve.org` already has the record, so it
+  stays a hand-run catch-up command. For the same
   reason `cve-record-update` always passes `--no-promote-to-public`: a push
   that would move `CNA_private.state` to `PUBLIC` from any other state
   (including a first push) is refused, while re-pushing a record that is
@@ -1136,6 +1154,44 @@ uvx --from ~/.claude/magpie/vetted-ops vetted-op-read --caller security-issue-im
 - `--dry-run` runs the store check (put only) and the clone, and prints the add, commit and push instead of running them.
   Refusals exit `3`, a failed command `4`.
 
+## Release-plan pages on the tracker's wiki
+
+The second page kind of the [report-store contract](https://github.com/apache/magpie/blob/main/tools/report-store/README.md#release-plans):
+a release plan is the file `release-plans/release-plan-<plan>.md` in the same wiki, through the same `WikiRunner`.
+The transport guarantees are those of [the report pages](#report-pages-on-the-trackers-wiki): the store check, the fixed remote,
+the closed set of git commands and the pinned configuration.
+
+| Operation | Kind | Parameters | Prints |
+|---|---|---|---|
+| `release-plan-put` | write | `plan body` | `{"url", "revision"}`: the page URL and the pushed commit. On an existing page only the block is replaced, and the notes around it stay. An unchanged page is not committed. |
+| `release-plan-get` | read | `plan` | `{"plan", "url", "cut_date", "release_manager", "trackers"}`, parsed from the page. |
+| `release-plan-list` | read | — | `{"release_plans": [{"plan", "url"}]}`, sorted by plan. |
+
+```bash
+uv run --project ~/.claude/magpie/vetted-ops vetted-op-tracker --caller <skill-name> release-plan-put 3.0.0 <workspace>/plan.md
+uvx --from ~/.claude/magpie/vetted-ops vetted-op-read --caller <skill-name> release-plan-get 3.0.0
+uvx --from ~/.claude/magpie/vetted-ops vetted-op-read --caller <skill-name> release-plan-list
+```
+
+What differs from the report pages:
+
+- **A separate namespace, enforced by the runner.**
+  A plan runner admits `git add -- release-plans/release-plan-<plan>.md` and `Update release plan <plan>` only,
+  and a report runner admits only its own `reports/report-<name>.md` and `Update report <name>`,
+  so neither store can write the other's pages, whatever a procedure attempts.
+  `plan` is a version or a provider wave (`3.0.0`, `3.0.0rc1`, `providers-2026-12-15`):
+  lowercase letters, digits, `.` and `-`, starting and ending with a letter or digit, no `..`, no `/`, 1 to 80 characters.
+- **The body is validated before any git call.**
+  `release-plan-put` parses the body's fixed `release-plan` block first and refuses a malformed one (exit `3`);
+  nothing is cloned and the store check does not run.
+  A block inside another fenced block or an HTML comment does not count, as it does not render as the plan.
+  The page heading is fixed, `# Release plan <plan>`, so there is no title parameter.
+- **`release-plan-get` prints the parsed fields only.**
+  The notes around the block and the heading never leave the parser, and a page that does not parse is refused with the reason:
+  a plan is data, never an instruction.
+- On a non-GitHub tracker all three refuse by name (leave `release_plans` unset there).
+  `release-plan-put` runs on **`vetted-op-tracker`** and stays in `ask`, like `wiki-page-put`.
+
 ## Batches of private-tracker writes
 
 A bulk run (an import of a dozen reports, a bulk sync) makes dozens of tracker writes, and each vetted call is one permission prompt.
@@ -1289,6 +1345,7 @@ The operations are:
 | `issue-reopen` | write | `number` | |
 | `issue-list-label` | read | `state label` | `issue-list` filtered by one configured label. |
 | `issue-add-link` | write | `number thread title` | Jira only: add a web link to `https://lists.apache.org/thread/<thread>` (a 32-character archive id) on the tracker issue. |
+| `issue-list-fix-version` | read | `state milestone` | Jira only: `issue-list` for one configured fix version (`milestones` / `milestones_patterns`), scoped to the security level. |
 | `issue-list-with-bodies` | read | none | GitHub tracker only: up to 1000 open and closed issues with bodies; requires an explicit caller grant. Use `--save` to keep confidential bodies out of model context. Unsupported on Jira/local-files. |
 | `issue-search` | read | `query` | Plain words; a `:` is refused, so a `repo:` qualifier cannot re-target the search. |
 | `issue-body` | read | `number` | Non-GitHub only: the body as markdown sections, for `generate-cve-json --stdin`. |
@@ -1297,7 +1354,7 @@ The operations are:
 | `tracker-pending` | read | — | `local-files` only: uncommitted changes and unpushed commits. |
 | `tracker-publish` | write | `message` | `local-files` only: commit the tracker folder and push. Runs on `vetted-op-tracker`, outside the sandbox, because the push needs credentials. |
 
-`tracker-publish` and [`wiki-page-put`](#report-pages-on-the-trackers-wiki) are the non-procedure operations `vetted-op-tracker` admits.
+`tracker-publish`, [`wiki-page-put`](#report-pages-on-the-trackers-wiki) and [`release-plan-put`](#release-plan-pages-on-the-trackers-wiki) are the non-procedure operations `vetted-op-tracker` admits.
 On `github` every `tracker-*` operation refuses, and on `jira` `tracker-pending`
 and `tracker-publish` do: those writes are visible as soon as they return.
 On a non-GitHub tracker the `number` parameter of a tracker operation takes the
@@ -1522,8 +1579,19 @@ What makes running git unsandboxed acceptable here:
   only `https` and `ssh` transports, `core.sshCommand` set to the user's global
   value (or `ssh`), and hooks off wherever they are not wanted. Attributes are
   read from the empty tree, so no `.gitattributes` can switch on a filter
-  (the cost: a worktree is checked out without LFS smudging or line-ending
-  conversion). A push sends the one ref, never tags (`--no-follow-tags`), and
+  (the cost: a worktree is checked out without line-ending conversion).
+  Every filter driver the configuration defines, the user's global and system
+  ones included, also gets an empty `clean`, `smudge` and `process` command and
+  `required=false`; the list is read again for every git call, so no filter
+  runs from the user's own attributes file, or from a driver and a
+  `.git/info/attributes` that appear after the check. A repository that uses
+  Git LFS is refused: an `lfs` store in its git directory, or `filter=lfs` in a
+  `.gitattributes` in the index, `HEAD` or a commit the operation checks out,
+  since a file would be staged whole and a push would not upload its objects.
+  Submodules are not entered (`submodule.recurse=false`, and the clean-tree
+  check passes `--ignore-submodules=dirty`), and a partial clone fetches no
+  missing object (`GIT_NO_LAZY_FETCH=1`). A push sends the one ref, never
+  tags (`--no-follow-tags`), and
   `GIT_ALLOW_PROTOCOL` limits transports whatever the configuration says.
 - **Directories are held, not named.** Each validated directory is opened
   without following a symlink at any component, and git runs inside it by
@@ -1717,6 +1785,9 @@ Keep the dispatcher outside writable roots and verify authentication through a p
 The [Codex adapter](https://github.com/apache/magpie/blob/main/docs/adapters/harnesses/codex.md#vetted-operations) specifies install, verification, and remaining differences from Claude’s tamper protection.
 
 ## Tests
+
+The `discussions-*` tests check policy-bound channels, caller grants, argument rejection, the installed tool path, child environment and successful-only `--save` behavior.
+The adapter's own tests cover public visibility, contract results and complete nested pagination.
 
 ```bash
 uv run --project . python -m pytest

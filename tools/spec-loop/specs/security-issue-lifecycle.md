@@ -303,6 +303,26 @@ publication, with a human gate and an audit-log entry at every step.
   the push is a recap blocker that posts nothing about the hand-off that run.
   The stage-specific Step 2b bullets live in `release-manager-comments.md`
   and `post-advisory-records.md`, read when `signals-to-actions.md` says so.
+  When `release_plans.backend` is `github-wiki`, the release-manager lookup
+  of Step 2c reads the release-plan store (`vetted-op-read release-plan-get`)
+  as its second source, after `release-trains.md` and before the project
+  wiki and the `[RESULT][VOTE]` thread, and the same lookup gives a provider
+  wave milestone its cut date and release manager (`release-plan-lookup.md`);
+  unset, the lookup is unchanged. A refusal "no release plan" falls through to the
+  next source, any other refusal is surfaced in the recap, and a value the
+  plan lacks is never guessed. When the sync sets a milestone for a release
+  that has a plan, `issue-sync release-plan-add` builds the plan block with
+  the tracker added (sorted, deduplicated, or `changed: false` when it is
+  listed) and the run proposes it as one numbered "add the tracker to the
+  plan" item; the write is a `release-plan-put` only after the user confirms
+  that item, and it first re-reads the plan (`release-plan-get`) and re-runs
+  `release-plan-add` on the fresh fields, writing only the fresh block. When
+  the fresh read says the tracker is listed (`changed: false`) or finds no
+  plan, or the helper refuses, nothing is written and the recap says why;
+  several confirmed plan items are applied one at a time, each after its own
+  fresh read. With no plan the run writes nothing and leaves one recap note
+  pointing at `prepare plan`, which alone creates plans; the sync never
+  creates a plan.
   The conditional Step 1 sub-steps live in `cve-record-comments.md` (1e),
   `closed-tracker-check.md` (1g) and `release-vote-detection.md` (1h), read
   when `gather.md` says so.
@@ -1021,12 +1041,13 @@ publication, with a human gate and an audit-log entry at every step.
   `Generated-by: <agent name and version>` (`--agent`); one is required.
   `--backfill DIR` proposes one change, and one pull request, adding every
   published record in `DIR` that the site does not hold yet (`cve-json-file`).
-- **The CVE record is published only after the advisory ships (#1795).**
-  Sync's `REVIEW → PUBLIC` move through `vulnogram-api-record-publish`
-  runs only in the *advisory archived* combined apply, and the CLI refuses
-  (exit `4`) a record with no `references[]` entry tagged
-  `vendor-advisory`, so the CVE JSON is re-pushed with the archived URL
-  first ([CVE tooling](cve-tooling.md)).
+- **Sync never moves a CVE record to `PUBLIC` (#1795).**
+  The *advisory archived* combined apply re-pushes the regenerated record
+  at `READY`, with the archived URL as a `vendor-advisory` reference, and
+  stops: the CVE tool administrators' `READY → PUBLIC` move is the
+  `cve.org` submission. Both write paths refuse a move into `PUBLIC`
+  unless `cve.org` already has the record `PUBLISHED`
+  ([CVE tooling](cve-tooling.md)).
   The converse holds too: a re-push never walks a record already `PUBLIC`
   back to `REVIEW` / `READY`. A reviewer may publish by hand before the
   tracker carries the public advisory URL, so sync's push step reads the
