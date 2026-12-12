@@ -54,7 +54,7 @@ FENCE = re.compile(r"^\s*(?:```|~~~)")
 
 def is_prohibited(prose: str, start: int) -> bool:
     """True when a negator just before ``start`` governs the imperative."""
-    before = prose[:start]
+    before = re.split(r"[,;:]", prose[:start])[-1]
     if IMMEDIATE_PROHIBITION.search(before):
         return True
     return bool(PROHIBITION.search(" ".join(before.split()[-5:])))

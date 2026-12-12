@@ -58,6 +58,12 @@ def test_a_negator_elsewhere_does_not_exempt_the_imperative() -> None:
     assert mod.findings_in("step.md", "Compose a script that does not touch the lock.\n")
 
 
+def test_a_negator_in_an_earlier_clause_does_not_exempt_the_imperative() -> None:
+    assert mod.findings_in("step.md", "If you don't have the CLI, write the file yourself.\n")
+    assert mod.findings_in("step.md", "When you must not use the network, compose a script to fetch it.\n")
+    assert mod.findings_in("step.md", "If it fails, do not compose a script.\n") == []
+
+
 def test_an_inline_code_span_is_a_quotation() -> None:
     assert mod.findings_in("step.md", "The old text said `write the file yourself`.\n") == []
 
