@@ -71,7 +71,7 @@ meant to be invoked directly as ``python3 .../agent_guard/__init__.py`` — neve
 through ``uv run`` — and returns in a few milliseconds for any command that is
 not a guarded ``gh`` / ``git commit`` / ``git push`` (the fast path).
 
-Every guard is overridable, per command, by a visible inline env assignment so a
+Some guards accept a visible, per-command inline env assignment so a
 maintainer can consciously proceed (``MAGPIE_ALLOW_MENTIONS=1 gh pr comment …``).
 Per-guard overrides are read from the command string itself (and from the
 hook's own environment). The whole dispatcher is disabled by
@@ -193,15 +193,16 @@ _LITERAL_HEAD_RE = re.compile(
 
 
 def _guarded_word(text: str) -> str | None:
-    """Keep the git/gh word check. For Docker require a gateway command head."""
+    """For cloud CLIs and Docker require a command head, not just a mention."""
     stripped = _QUOTING_RE.sub("", text)
     match = _GUARDED_WORD_RE.search(stripped)
     if match:
         return match.group()
-    if "docker" not in stripped:
+    lower = stripped.lower()
+    if "docker" not in stripped and not any(name in lower for name in _CLOUD_HEADS):
         return None
     # Recover complete words up to a broken quote. An argument or filename
-    # mentioning Docker must not turn an unrelated parse error into a denial.
+    # mentioning a provider or Docker must not turn an unrelated parse error into a denial.
     lexer = shlex.shlex(text, posix=True, punctuation_chars=";&|()")
     lexer.whitespace_split = True
     lexer.whitespace = " \t\r"
@@ -216,6 +217,11 @@ def _guarded_word(text: str) -> str | None:
             continue
         if words:
             seg = Segment(words, text)
+            launch = _uv_launch(seg.argv)
+            if launch and command_name(launch[2]).lower() in _CLOUD_HEADS:
+                return launch[2]
+            if seg.argv and (seg.argv[0].lower() in _CLOUD_HEADS or _credential_runner(seg.argv)):
+                return seg.argv[0]
             if seg.argv and seg.argv[0] in _DOCKER_HEADS and _targets_gateway(seg):
                 return seg.argv[0]
             words = []
@@ -1630,7 +1636,7 @@ def split_segments(
     backslash) yields one opaque segment with no ``argv``, never no segments,
     so a caller asking what every part of the line runs cannot take it for an
     empty line. The segment is marked ``untokenised``, which ``dispatch``
-    refuses, when the line names git or gh, runs a gateway Docker command,
+    refuses, when the line names git or gh, runs a cloud CLI or a gateway Docker command,
     or holds an expansion or line continuation that could
     build one, since the guards cannot see what such a line runs."""
     try:
@@ -2582,7 +2588,9 @@ def personal_dir(root: Path) -> Path:
 #: Personal-layer entries that are bookkeeping, never configuration: the
 #: stamp, the pre-flight cache, the container gateway's run directory and a
 #: checker copy.  Dot-files (temporary files among them) never count either.
-BOOKKEEPING = frozenset({"reconciled.json", ".preflight-cache.json", "run", "setup_preflight"})
+BOOKKEEPING = frozenset(
+    {"reconciled.json", "repo-health-state.json", ".preflight-cache.json", "run", "setup_preflight"}
+)
 
 
 def _holds_config(layer: Path) -> bool:
@@ -3237,6 +3245,7 @@ VETTED_ENTRY_POINTS = {
     "vetted-op-tracker-batch": "vetted-ops",
     "vetted-op-tracker-batch-unprompted": "vetted-ops",
     "vetted-op-git": "vetted-ops",
+    "vetted-op-cloud": "vetted-ops",
     "adversarial-review": "adversarial-review",
 }
 VETTED_STABLE_BASE = "~/.claude/magpie/"
@@ -3247,6 +3256,7 @@ _UV_VALUE_OPTIONS = frozenset(
         "--project",
         "--from",
         "--directory",
+        "-C",
         "--with",
         "--with-editable",
         "--with-requirements",
@@ -3264,11 +3274,8 @@ _UV_VALUE_OPTIONS = frozenset(
 )
 
 
-def _vetted_launch(argv: list[str]) -> tuple[str, str, str, int] | None:
-    """``(option, base, entry_point, index)`` for a ``uv run --project`` /
-    ``uvx --from`` launch of a vetted dispatcher, or None for any other command.
-    ``index`` is the entry point's position in ``argv``, so the caller can read
-    what the dispatcher was asked to run."""
+def _uv_launch(argv: list[str]) -> tuple[str, str | None, str, int] | None:
+    """Find the program uv runs, including calls without an explicit package."""
     if not argv or argv[0] not in ("uv", "uvx"):
         return None
     # `uv` takes its options on either side of `run` (`uv --project X run …`
@@ -3300,9 +3307,91 @@ def _vetted_launch(argv: list[str]) -> tuple[str, str, str, int] | None:
             i += 1
             continue
         break
-    if needs_run or base is None or i >= len(rest) or rest[i] not in VETTED_ENTRY_POINTS:
+    if needs_run or i >= len(rest):
         return None
     return option, base, rest[i], len(argv) - len(rest) + i
+
+
+def _vetted_launch(argv: list[str]) -> tuple[str, str, str, int] | None:
+    """``(option, base, entry_point, index)`` for a ``uv run --project`` /
+    ``uvx --from`` launch of a vetted dispatcher, or None for any other command.
+    ``index`` is the entry point's position in ``argv``, so the caller can read
+    what the dispatcher was asked to run."""
+    launch = _uv_launch(argv)
+    if launch is None:
+        return None
+    option, base, entry, index = launch
+    if base is None or entry not in VETTED_ENTRY_POINTS:
+        return None
+    return option, base, entry, index
+
+
+_CLOUD_CLIS = frozenset({"aws", "gcloud", "az", "gsutil", "bq"})
+_CLOUD_HEADS = _CLOUD_CLIS | {"vetted-op-cloud"}
+#: Credential helpers whose ``exec`` starts any program with provider
+#: credentials, read from a store such as the OS keychain rather than ``~/.aws``.
+_CLOUD_CREDENTIAL_RUNNERS = frozenset({"aws-vault"})
+
+
+def _credential_runner(argv: list[str]) -> bool:
+    """Whether ``argv`` runs a program through a cloud credential helper."""
+    if not argv or command_name(argv[0]).lower() not in _CLOUD_CREDENTIAL_RUNNERS:
+        return False
+    words = argv[1:]
+    if "--" in words:
+        words = words[: words.index("--")]
+    return "exec" in words
+
+
+def guard_cloud_cli(seg: Segment, *, standalone: bool, harness: str | None) -> str | None:
+    """Keep cloud reads behind the prompted dispatcher, on this checkout's policy.
+
+    The dispatcher discovers and verifies the policy from its working directory.
+    Keep the launcher literal so uv cannot change directory or inject other code.
+    The hook never starts the dispatcher or reads the operator's credentials.
+    """
+    if not seg.argv:
+        return None
+    if _credential_runner(seg.argv) and not seg.override():
+        return (
+            f"agent-guard[cloud-cli]: `{seg.argv[0]} exec` starts a program with provider credentials "
+            "and is refused. For a cloud read use "
+            "`uvx --from ~/.claude/magpie/vetted-ops vetted-op-cloud --caller <skill> <operation>`."
+        )
+    launch = _uv_launch(seg.argv)
+    head = command_name(launch[2]).lower() if launch else seg.argv[0].lower()
+    if head not in _CLOUD_HEADS or seg.override():
+        return None
+    if head in _CLOUD_CLIS:
+        return (
+            f"agent-guard[cloud-cli]: direct `{head}` calls are refused. For a cloud read use "
+            "`uvx --from ~/.claude/magpie/vetted-ops vetted-op-cloud --caller <skill> <operation>`."
+        )
+    if launch and standalone and not seg.wrapped and not seg.env:
+        _, base, _, index = launch
+        prefix = ["uv", "run", "--project"] if seg.argv[0] == "uv" else ["uvx", "--from"]
+        stable = VETTED_STABLE_BASE + "vetted-ops"
+        # Check the raw prefix too. A leading redirection is absent from argv,
+        # and quoted words can miss the harness's literal exclusion and ask rule.
+        raw = seg.command.strip()
+        expected = " ".join([*prefix, stable, "vetted-op-cloud"])
+        literal = raw == expected or raw.startswith(expected + " ")
+        native = (
+            harness == "codex"
+            and base in _codex_stable_roots()
+            and raw.startswith(" ".join(prefix) + " ")
+            and seg.argv[: index + 1] == [*prefix, base, "vetted-op-cloud"]
+        )
+        if (literal or native) and not any(
+            token.partition("=")[0] in {"--config", "--policy-from"} or _REDIRECTION_RE.fullmatch(token)
+            for token in seg.argv[index + 1 :]
+        ):
+            return None
+    return (
+        "agent-guard[cloud-cli]: run `uvx --from ~/.claude/magpie/vetted-ops vetted-op-cloud …` "
+        "or `uv run --project ~/.claude/magpie/vetted-ops vetted-op-cloud …` alone, "
+        "with the current checkout's policy and no launcher options or policy overrides."
+    )
 
 
 #: ``vetted-op``'s own options that take a value, so the value is not read as
@@ -3316,7 +3405,7 @@ _VETTED_VALUE_OPTIONS = frozenset({"--caller", "--config", "--policy-from", "--s
 #: operation does not move it out of the guard's sight. ``pr-remove-label`` is
 #: not here: removing the ready label is not a step rule 1b guards, and the
 #: entry is added with the rule that needs it.
-VETTED_GUARDED_OPS = frozenset({"pr-add-label"})
+VETTED_GUARDED_OPS = frozenset({"pr-add-label", "pr-comment"})
 
 
 def vetted_op_call(argv: list[str]) -> tuple[str, list[str]] | None:
@@ -3435,7 +3524,7 @@ def vetted_policy(
 ) -> dict[str, object] | None:
     """The policy a ``vetted-op`` launch will act on, and its ``[repos] upstream``.
 
-    ``pr-add-label`` names no repository on the command line: the operation
+    Neither ``pr-add-label`` nor ``pr-comment`` names a repository on the command line. Each
     reads it from the policy, found from the working directory or
     ``--policy-from`` exactly as the dispatcher finds it. A guard enforcing a
     rule *on that repository* therefore has to read the same file, not the
@@ -3491,11 +3580,25 @@ def vetted_policy(
         result["error"] = str(exc)
         return result
     result["upstream_repo"] = source.upstream
+    workspace = source.raw.get("workspace")
+    if isinstance(workspace, str) and workspace:
+        result["workspace"] = _vetted_path(workspace, source.base)
     result["policy"] = str(source.policy)
     result["policies"] = [
         str(path) for path in policy_source.candidates(source.base, personal_layers(source.base))
     ]
     return result
+
+
+def _vetted_path(value: str, base: Path) -> Path | None:
+    """Expand a vetted workspace or file without following links or trusting HOME."""
+    if value == "~" or value.startswith("~/"):
+        # Match vetted_ops.home.account_home on Windows, where there is no pwd.
+        home = str(Path.home()) if sys.platform == "win32" else _account_home()
+        if not home:
+            return None
+        base, value = Path(home), value[2:]
+    return Path(os.path.abspath(base / value))
 
 
 def _account_home() -> str | None:
@@ -3751,11 +3854,13 @@ def guard_vetted_ops_spelling(seg: Segment, cwd: str | None = None, harness: str
         )
     if base == stable:
         return None
-    if harness == "codex" and entry == "vetted-op-read" and base in _codex_stable_roots():
-        # Codex's execpolicy cannot match `~`, so its own hook rewrites a lone
-        # read to the absolute root it was registered with
-        # (tools/vetted-ops/hooks/codex-expand-stable-path.py). Only reads are
-        # rewritten, and only to that exact root.
+    if (
+        harness == "codex"
+        and entry in {"vetted-op-read", "vetted-op-cloud"}
+        and base in _codex_stable_roots()
+    ):
+        # Codex execpolicy names the absolute stable root. Only vetted-op-read
+        # is rewritten by its hook. A cloud launch at that root still prompts.
         return None
     # What is refused: the stable path spelled any other way (expanded home,
     # `$HOME`, the wrong dispatcher's link), a relative path, and an absolute
@@ -4073,6 +4178,7 @@ class GuardContext:
     def __init__(self, seg: Segment, cwd: str | None) -> None:
         self.seg = seg
         self.cwd = cwd
+        self._policy: dict[str, object] | None = None
 
     @property
     def argv(self) -> list[str]:
@@ -4111,7 +4217,40 @@ class GuardContext:
         ``--policy-from`` authorisation. ``None`` when this is not a
         ``vetted-op`` launch.
         """
-        return vetted_policy(self.argv, self.cwd)
+        if self._policy is None:
+            self._policy = vetted_policy(self.argv, self.cwd)
+        return self._policy
+
+    def vetted_dry_run(self) -> bool:
+        """Recognise the dispatcher's preview flag before or after the operation."""
+        launch = _vetted_launch(self.argv)
+        if launch is None:
+            return False
+        for arg in self.argv[launch[3] + 1 :]:
+            if arg == "--":
+                break
+            if arg == "--dry-run":
+                return True
+        return False
+
+    def vetted_comment_body(self) -> str | None:
+        """Read a pr-comment file under the selected workspace, refusing symlinks."""
+        call = self.vetted_op()
+        if not call or call[0] != "pr-comment" or len(call[1]) != 2 or policy_source is None:
+            return None
+        number, path = call[1]
+        # Match vetted_ops.procedures.NUMBER before looking up the author.
+        if not re.fullmatch(r"[0-9]{1,10}", number) or any(c in path for c in "$`*?[]{}"):
+            return None
+        workspace = (self.vetted_policy() or {}).get("workspace")
+        candidate = _vetted_path(path, Path(self.cwd or "."))
+        if not isinstance(workspace, Path) or candidate is None or workspace not in candidate.parents:
+            return None
+        try:
+            data = policy_source.read_regular_file(candidate)
+            return data.decode("utf-8") if data is not None else None
+        except (OSError, ValueError, policy_source.TamperedPath) as _error:
+            return None
 
     def git_subcommand(self) -> str | None:
         """The ``git`` subcommand (``\"commit\"``, ``\"push\"``, ...), skipping
@@ -4186,7 +4325,7 @@ class GuardContext:
             return None
 
     def target_repo(self) -> str | None:
-        """``OWNER/REPO`` a ``gh`` command explicitly acts on, or None when that is not certain.
+        """The explicit ``gh`` target or a vetted comment's policy upstream, if certain.
 
         Only guards that *widen* a rule ask, so anything ambiguous answers
         None and the strict rule stands. ``gh api`` acts on the repository in
@@ -4199,6 +4338,10 @@ class GuardContext:
         checkout: a ``cd`` or ``GH_REPO`` earlier on the line would change
         what ``gh`` posts to without the guard seeing it.
         """
+        call = self.vetted_op()
+        if call and call[0] == "pr-comment":
+            upstream = (self.vetted_policy() or {}).get("upstream_repo")
+            return upstream if isinstance(upstream, str) else None
         sub = self.gh_subcommand()
         if sub is not None and sub[0] == "api" and "api" in self.argv:
             endpoint = _gh_api_endpoint(self.argv[self.argv.index("api") + 1 :]) or ""
@@ -4620,10 +4763,12 @@ def dispatch(
                 f"(`{seg.head}`), so the guards cannot see which command runs. "
                 "Spell the command name out."
             )
+        reason = guard_cloud_cli(seg, standalone=len(segments) == 1, harness=harness)
+        if reason:
+            return reason
         if seg.argv and seg.argv[0] in ("uv", "uvx"):
-            # Checked here rather than as a guarded head: a vetted launch is the
-            # only `uv` rule. `command_kinds` still tags the label operations a
-            # contributed guard enforces, so those reach it like their `gh` form.
+            # `command_kinds` still tags the label operations a contributed
+            # guard enforces, so those reach it like their `gh` form.
             reason = guard_vetted_ops_spelling(seg, cwd, harness) or guard_vetted_ops_caller(
                 seg, transcript_path
             )

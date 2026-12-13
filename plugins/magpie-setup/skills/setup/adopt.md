@@ -64,6 +64,9 @@ installed, not to match what the framework has started shipping.
 - `magpie-security` — **cost.**
   It is maintainer-only work;
   committing it would make every contributor pay its always-on context cost for work only one person does.
+  Whoever runs it on Claude Code should also install the Alpha-Omega threat-model plugin at user scope, the security family's strongly recommended companion:
+  print `/plugin marketplace add alpha-omega-security/threat-model` and `/plugin install threat-model@threat-model`, and never run them unasked
+  ([companion page](../../../../docs/setup/companion-skills.md#alpha-omega-threat-model)).
 - `magpie-contributor-growth` — **gaming risk.**
   It is excluded from adoption by default; see below.
 
@@ -156,6 +159,10 @@ maintainer confirm. Never lower `min_version`: if the existing floor is
 *higher* than the installed version, keep the existing value and say
 so — a floor going backwards would silently withdraw a requirement the
 project already made.
+Before rewriting the existing lock, create the setup-write marker the lock
+guard reads (`mkdir -p .apache-magpie-local && : > .apache-magpie-local/setup-write-ok`),
+and remove it once the lock is staged, or before stopping on any failure:
+the guard refuses a direct write of an existing lock without it.
 
 `git add` the lock. **Never commit** — the floor lands through the
 project's normal review process, like any other committed file.

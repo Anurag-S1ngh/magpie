@@ -301,7 +301,7 @@ database), since Codex execpolicy cannot match `~`; any other root is one the
 agent could have built and stays refused.
 
 Under Claude Code, agent-guard's `vetted-ops-caller` rule (#2124) checks the honest case.
-It reads the hook's `transcript_path`, takes the skills invoked in the session, back to the last slash command that starts a skill, and refuses a `vetted-op`, `vetted-op-read`, `vetted-op-tracker`, `vetted-op-tracker-batch`, `vetted-op-tracker-batch-unprompted` or `vetted-op-git` launch whose `--caller` none of their files name.
+It reads the hook's `transcript_path`, takes the skills invoked in the session, back to the last slash command that starts a skill, and refuses a `vetted-op`, `vetted-op-read`, `vetted-op-tracker`, `vetted-op-tracker-batch`, `vetted-op-tracker-batch-unprompted`, `vetted-op-git` or `vetted-op-cloud` launch whose `--caller` none of their files name.
 It allows when there is no transcript, under another harness, when no skill was invoked, when a running skill is unknown, and when no running skill names a caller; a known skill that names no caller adds nothing to the allowed set.
 Its override, `MAGPIE_ALLOW_ANY_CALLER=1`, is read from the hook's environment only, never inline.
 The agent chooses its own Skill calls, so the rule catches an accidental caller swap, not a deliberate one (see Scoping below).
@@ -480,6 +480,8 @@ per [`docs/adapters/registry.md`](../../../docs/adapters/registry.md).
    `security-issue-triage`, `security-issue-import-from-scan` and
    `security-cve-allocate` each list the upstream release tags under their
    own caller, so the README's caller example grants both to all three.
+   The triage current-code check reuses `compare-behind` and
+   `cr-path-commits` the same way, under `security-issue-triage`.
 
    Several shapes are refused rather than wrapped, and will stay refused:
    free-text search (`gh search issues` / `prs`, and GraphQL's `search(...)`)
@@ -599,7 +601,7 @@ and every harness file written hashed again after the checkout),
 `pr_base` as the policy's URL reports it during the call, then `git-switch`
 to it; a branch it could not switch to is deleted again),
 `git-worktree-sync` (`reset --keep` of a
-clean linked worktree, to a commit whose harness files are those checked out there or upstream's where it left `pr_base`, as for `git-switch`), `git-rebase` (a clean, non-protected topic branch with no
+clean linked worktree, to a commit whose harness files are those checked out there or upstream's where it left `pr_base`, as for `git-switch`; the main checkout only as a fast-forward of `pr_base` to a commit in upstream's history, naming a changed vetted-ops policy that now needs approving again), `git-rebase` (a clean, non-protected topic branch with no
 merge commits onto a full SHA of the upstream `pr_base`, which the operation
 fetches itself from the policy URL and checks against that fetch's own result;
 refused unless the branch is at the caller's expected SHA, and put back if it
@@ -816,6 +818,10 @@ reason; the fix is the smallest reviewed catalogue or caller-policy entry.
 Native harness approval is an additional layer, not a replacement. The
 harness pages link to it, except Kiro and OpenCode.
 
+The `cloud-cli` guard rejects direct `aws`, `gcloud`, `az`, `gsutil` and `bq` invocations, and `aws-vault exec` (#2893).
+Cloud reads use the installed `vetted-op-cloud` dispatcher alone with the current checkout's approved policy.
+The guard refuses directory and policy overrides.
+
 ## Codex native integration
 
 The Codex marketplace advertises the self-contained vetted-ops substrate plugin.
@@ -828,10 +834,10 @@ user scope, with absolute stable paths rather than version globs, never `~`
 (execpolicy rejects `~` words, and a `~` rule would follow a reassignable `HOME`
 or a relative `~` directory). `--hook` prints a Codex-only PreToolUse hook that
 rewrites a command that is exactly one `vetted-op-read` call in the `~` spelling
-to the absolute path fixed at render time, before the rules evaluate it; writes
-and compound commands are never rewritten, so it grants nothing itself.
-Both uv launchers allow `vetted-op-read` and prompt `vetted-op` and
-`vetted-op-tracker`; there is no general uv allowance or automatic policy edit.
+to the absolute path fixed at render time, before the rules evaluate it.
+The hook leaves cloud reads, writes and compound commands untouched.
+Both uv launchers allow only `vetted-op-read` and prompt for the other dispatchers,
+including `vetted-op-cloud`. There is no general uv allowance or automatic policy edit.
 Codex escalation and native rules replace Claude's sandbox exclusions.
 
 Source changes to runtime code, hooks, metadata or README trigger the packaging

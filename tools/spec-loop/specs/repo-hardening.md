@@ -31,10 +31,12 @@ Once the family is adopted, the shared preflight suggests the audit on a schedul
 ## Where it lives
 
 - Design and plan: [`docs/designs/2026-12-12-repo-hardening.md`](../../../docs/designs/2026-12-12-repo-hardening.md), [`docs/designs/2026-12-12-repo-hardening-plan.md`](../../../docs/designs/2026-12-12-repo-hardening-plan.md).
-- Planned skills: `plugins/magpie-repo-health/skills/repo-hardening-audit/` (with `catalogue.yaml`, `checks/` and `scripts/cloud/`) and `plugins/magpie-repo-health/skills/repo-hardening-apply/`.
+- Skills: `plugins/magpie-repo-health/skills/hardening-audit/` (`repo-hardening-audit`; the profile and measure selection has shipped, its checks and `scripts/cloud/` are planned) and `plugins/magpie-repo-health/skills/hardening-apply/` (`repo-hardening-apply`; the file changes have shipped, the settings and cloud steps are planned).
+- Catalogue and selection: `tools/repo-hardening/` (`catalogue.toml`, its validator, and `repo-hardening-select`).
+- File recipes: `tools/repo-hardening/src/repo_hardening/apply_files.py` (`repo-hardening-apply-files`), tested against the fixture repositories under `tools/repo-hardening/tests/fixtures/repos/`.
 - Planned configuration: the `repo_health.hardening` block in `plugins/magpie-setup/templates/repo-health-config.md`.
 - Planned state: `repo-health-state.json` in the personal layer.
-- Planned preflight change: `setup_preflight`, following `isolated-setup-update/preflight-proposal.md`.
+- Preflight suggestion: `plugins/magpie-setup/skills/setup/setup_preflight/repo_hardening.py` (the `repo-hardening-due` item, its `repo-hardening` section and the `record-suggestion` command), following `isolated-setup-update/preflight-proposal.md`.
 
 ## Behaviour & contract
 
@@ -113,9 +115,9 @@ uv run --project tools/skill-evals skill-eval tools/skill-evals/evals/repo-harde
 
 ## Known gaps
 
-- **Not built.**
-  Everything in this spec is proposed; the tasks and their dependencies are in the plan.
-  <!-- gap-closes-when: path-exists:plugins/magpie-repo-health/skills/repo-hardening-audit/SKILL.md -->
+- **Partly built.**
+  The catalogue, the configuration block, the state file, the audit and the apply skill's file changes have shipped; the apply skill's settings and cloud steps and the eval suites are proposed, and the tasks and their dependencies are in the plan.
+  <!-- gap-closes-when: path-exists:tools/skill-evals/evals/repo-hardening-apply -->
 - **Open design questions.**
   One audit skill or one per category; whether a fingerprint change alone triggers a suggestion; the `share_state` default; batching of INFRA requests; whether the CI template ships first.
   <!-- gap-closes-when: none (narrative) -->
